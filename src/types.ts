@@ -70,6 +70,8 @@ export interface SlotConfig {
   openCommand?: string;
   /** For `valve` kind: command sent to close (default 'close'). */
   closeCommand?: string;
+  /** For `fan` kind: device id of the fixture's light, when the light is a SEPARATE device (common on Hubitat, where a ceiling fan exposes fan and light as sibling children). A fixture whose light lives on the fan device itself is detected automatically and needs no value here. */
+  lightDeviceId?: string;
   /** How many grid columns this tile spans (default 1; 0.5 = half column) */
   colSpan?: 0.5 | 1 | 2 | 3;
   /** How many grid rows this tile spans (default 1) */
@@ -100,6 +102,7 @@ export type SlotKind =
   | 'valve'
   | 'shade'
   | 'thermostat'
+  | 'fan'
   | 'momentary'
   | 'spacer'
   | 'hidden';
@@ -162,6 +165,8 @@ export interface CustomTile {
   openCommand?: string;
   /** For `valve` kind: command sent to close (default 'close'). */
   closeCommand?: string;
+  /** For `fan` kind: device id of the fixture's light, when the light is a SEPARATE device (common on Hubitat, where a ceiling fan exposes fan and light as sibling children). A fixture whose light lives on the fan device itself is detected automatically and needs no value here. */
+  lightDeviceId?: string;
 }
 
 /** A user-created custom dashboard */
