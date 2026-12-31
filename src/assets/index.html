@@ -3156,7 +3156,9 @@ function renderFanBody(deviceId, lightDeviceId) {
   if (light) {
     const on    = getAttr(light, 'switch') === 'on';
     const level = getAttr(light, 'level');
-    const dimmable = hasCapability(light, 'SwitchLevel') || level !== undefined;
+    // A reported level, not the SwitchLevel capability: Bond exposes every fan
+    // light as a dimmer, even with no dim command learned, and leaves level null.
+    const dimmable = level != null && level !== '';
     html += `<div class="fan-divider"></div>`;
     html += `<div class="thermo-sub">Light${light.id !== d.id ? ` · ${escapeHtml(light.label || light.name || '')}` : ''}</div>`;
     html += `<div class="fan-speeds">
@@ -3167,7 +3169,7 @@ function renderFanBody(deviceId, lightDeviceId) {
       html += `<div class="thermo-setpoint-row">
         <span class="thermo-setpoint-label">Brightness</span>
         <button class="thermo-step" data-dim="-1">−</button>
-        <span class="thermo-setpoint-value">${level != null ? level + '%' : '—'}</span>
+        <span class="thermo-setpoint-value">${level}%</span>
         <button class="thermo-step" data-dim="1">+</button>
       </div>`;
     }
