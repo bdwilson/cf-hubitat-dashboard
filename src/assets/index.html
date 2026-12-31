@@ -3035,9 +3035,8 @@ document.getElementById('thermostat-cancel').addEventListener('click', () => {
 // NOT on/off — which is why a fan needs its own kind rather than riding on
 // `switch`. The full enum is low / medium-low / medium / medium-high / high /
 // on / off / auto, but most fans support only some of it, so the picker is
-// built from the device's own `supportedFanSpeeds` and falls back to this list
-// only when a driver doesn't publish one. A three-speed fan therefore shows
-// Off / Low / Medium / High and nothing it cannot do.
+// built from the device's own `supportedFanSpeeds`, or FAN_SPEED_FALLBACK when
+// the device hasn't published any. This list only supplies labels and ordering.
 const FAN_SPEED_OPTIONS = [
   { value: 'off',         label: 'Off' },
   { value: 'low',         label: 'Low' },
@@ -3048,6 +3047,11 @@ const FAN_SPEED_OPTIONS = [
   { value: 'on',          label: 'On' },
   { value: 'auto',        label: 'Auto' },
 ];
+
+// Offered when supportedFanSpeeds is missing. Not the full enum: Bond fans leave
+// the attribute null until they first report state, and showing all eight values
+// made identical three-speed fans look different from one another.
+const FAN_SPEED_FALLBACK = ['off', 'low', 'medium', 'high'];
 
 /** Map a speed onto the numbered fan icons already in the icon set. */
 function fanSpeedIcon(speed) {
@@ -3067,13 +3071,11 @@ function fanSpeedLabel(speed) {
   return opt ? opt.label : (speed ? String(speed) : '—');
 }
 
-/** The speeds to offer: what the device reports, else the full enum. */
+/** The speeds to offer: what the device reports, else the common three + off. */
 function fanSpeedChoices(d) {
-  const supported = parseSupportedList(d, 'supportedFanSpeeds');
-  if (supported && supported.length) {
-    return FAN_SPEED_OPTIONS.filter(o => supported.includes(o.value));
-  }
-  return FAN_SPEED_OPTIONS;
+  const supported = parseSupportedList(d, 'supportedFanSpeeds') || [];
+  const choices = FAN_SPEED_OPTIONS.filter(o => supported.includes(o.value));
+  return choices.length ? choices : FAN_SPEED_OPTIONS.filter(o => FAN_SPEED_FALLBACK.includes(o.value));
 }
 
 /**
