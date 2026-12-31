@@ -1052,7 +1052,7 @@
       <select id="te-device"></select>
     </div>
     <div class="form-row" id="te-fan-light-row" style="display:none">
-      <label>Light device (optional) <span style="font-size:11px;color:var(--tile-label)">for fixtures whose light is a separate device</span></label>
+      <label>Light device (optional) <span style="font-size:11px;color:var(--tile-label)">only needed if it isn't found automatically</span></label>
       <select id="te-fan-light"></select>
     </div>
     <div class="form-row" id="te-attr-row" style="display:none">
@@ -3089,14 +3089,32 @@ function fanSpeedChoices(d) {
  * genuine combo.
  *
  * Fixtures that split the fan and light into separate child devices — common on
- * Hubitat — are handled by pairing them explicitly with the tile's
- * `lightDeviceId`, which always wins over same-device detection.
+ * Hubitat — are paired by name when they follow the "-F"/"-L" convention (see
+ * fanLightByName), or explicitly with the tile's `lightDeviceId`, which always
+ * wins.
  */
 function fanLightDevice(fanDevice, lightDeviceId) {
   if (lightDeviceId) return findDevice(lightDeviceId) || null;
   if (!fanDevice) return null;
   const dimmable = hasCapability(fanDevice, 'SwitchLevel') || getAttr(fanDevice, 'level') !== undefined;
-  return dimmable ? fanDevice : null;
+  return dimmable ? fanDevice : fanLightByName(fanDevice);
+}
+
+/**
+ * "Guest Ceiling fan-F" -> the switchable device named "Guest Ceiling fan-L".
+ * Bond names the two halves of a fixture this way. Only the suffix may differ,
+ * and an ambiguous match pairs nothing: controlling the wrong room's light is
+ * worse than showing no light section.
+ */
+function fanLightByName(fanDevice) {
+  const nameOf = d => String(d.label || d.name || '').trim().toLowerCase();
+  const m = nameOf(fanDevice).match(/^(.+?)\s*-\s*f$/);
+  if (!m) return null;
+  const matches = devices.filter(d => {
+    const l = nameOf(d).match(/^(.+?)\s*-\s*l$/);
+    return l && l[1] === m[1] && (hasCapability(d, 'Switch') || getAttr(d, 'switch') !== undefined);
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function showFanPicker(deviceId, label, lightDeviceId) {
@@ -3797,7 +3815,7 @@ async function onDynTileClick(deviceId, groupKey) {
       return;
     } else if (kind === 'fan') {
       // No per-tile config on dynamic dashboards, so no paired lightDeviceId —
-      // a one-device fan+light still gets its light section automatically.
+      // one-device fan+lights and "-F"/"-L" pairs are still found automatically.
       showFanPicker(deviceId, d.label || d.name);
       return;
     } else if (kind === 'momentary') {
@@ -4458,7 +4476,7 @@ function populateFanLightDropdown(currentId) {
   const lights = allSorted.filter(isLight);
   const rest   = allSorted.filter(d => !lights.includes(d));
   const opt = d => `<option value="${escapeHtml(String(d.id))}">${escapeHtml(d.label || d.name || d.id)}</option>`;
-  sel.innerHTML = '<option value="">— same device, or none —</option>' +
+  sel.innerHTML = '<option value="">— automatic —</option>' +
     lights.map(opt).join('') +
     (rest.length ? `<optgroup label="Other devices">${rest.map(opt).join('')}</optgroup>` : '');
   sel.value = currentId != null ? String(currentId) : '';
