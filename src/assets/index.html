@@ -613,6 +613,11 @@
     display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 14px;
   }
   .thermo-mode-btn { flex: 0 1 auto; min-width: 64px; }
+  /* Fan modal reuses the thermostat's type scale and steppers; these two are
+     the only things it needs of its own. */
+  .fan-speeds { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .fan-speeds .btn { flex: 1 1 auto; min-width: 68px; }
+  .fan-divider { height: 1px; background: var(--tile-border); margin: 14px 0 10px; }
 
   /* Dashboard manager items */
   .dashboard-item {
@@ -984,6 +989,17 @@
   </div>
 </div>
 
+<!-- Fan speed / fan+light control -->
+<div class="modal" id="fan-modal">
+  <div class="modal-card">
+    <h2 id="fan-title">Fan</h2>
+    <div id="fan-body"></div>
+    <div class="btn-row">
+      <button class="btn secondary" id="fan-cancel">Close</button>
+    </div>
+  </div>
+</div>
+
 <!-- Bulb / dimmer level picker -->
 <div class="modal" id="bulb-level-modal">
   <div class="modal-card">
@@ -1019,6 +1035,7 @@
         <option value="valve">Valve (open/closed)</option>
         <option value="shade">Window Shade (positions)</option>
         <option value="thermostat">Thermostat</option>
+        <option value="fan">Fan (speed control)</option>
         <option value="momentary">Momentary button (push)</option>
         <option value="presence">Presence</option>
         <option value="mode">Hubitat Mode</option>
@@ -1033,6 +1050,10 @@
     <div class="form-row" id="te-device-row">
       <label>Hubitat device</label>
       <select id="te-device"></select>
+    </div>
+    <div class="form-row" id="te-fan-light-row" style="display:none">
+      <label>Light device (optional) <span style="font-size:11px;color:var(--tile-label)">for fixtures whose light is a separate device</span></label>
+      <select id="te-fan-light"></select>
     </div>
     <div class="form-row" id="te-attr-row" style="display:none">
       <label>Attribute to display <span id="te-attr-hint" style="font-size:11px;color:var(--tile-label)"></span></label>
@@ -1303,6 +1324,7 @@ const defaultConfig = {
 const DYNAMIC_GROUPS = [
   { key:'switches',  label:'Switches',        match: d => dynKindForDevice(d) === 'switch' },
   { key:'lights',    label:'Lights',          match: d => dynKindForDevice(d) === 'bulb' },
+  { key:'fans',      label:'Fans',            match: d => dynKindForDevice(d) === 'fan' },
   { key:'locks',     label:'Locks',           match: d => dynKindForDevice(d) === 'lock' },
   { key:'battery',   label:'Battery',         match: d => getAttr(d,'battery') != null },
   { key:'presence',  label:'Presence',        match: d => dynKindForDevice(d) === 'presence' },
@@ -2398,6 +2420,13 @@ function renderTile(slotId, force) {
       if (valueEl) valueEl.innerHTML = `${iconSvg(s.icon || 'push-button')}<span>${escapeHtml(s.command || 'Press')}</span>`;
       break;
     }
+    case 'fan': {
+      if (!s.deviceId) { el.classList.add('unmapped'); break; }
+      const speed = String(getAttr(d, 'speed') || '').toLowerCase();
+      if (speed && speed !== 'off') el.classList.add('active');
+      if (valueEl) valueEl.innerHTML = `${iconSvg(s.icon || fanSpeedIcon(speed))}<span>${escapeHtml(fanSpeedLabel(speed))}</span>`;
+      break;
+    }
     case 'text': {
       if (!s.deviceId) { el.classList.add('unmapped'); break; }
       if (!d) { if (valueEl) valueEl.textContent = '(device?)'; break; }
@@ -2611,6 +2640,11 @@ async function onTileClick(e) {
       case 'thermostat': {
         if (!d) { openTileEditor(slotId); return; }
         showThermostatPicker(s.deviceId, s.label || d.label || d.name);
+        return;
+      }
+      case 'fan': {
+        if (!d) { openTileEditor(slotId); return; }
+        showFanPicker(s.deviceId, s.label || d.label || d.name, s.lightDeviceId);
         return;
       }
       case 'momentary': {
@@ -2993,6 +3027,152 @@ function renderThermostatBody(deviceId) {
 
 document.getElementById('thermostat-cancel').addEventListener('click', () => {
   document.getElementById('thermostat-modal').classList.remove('open');
+});
+
+// ── Fan control ──────────────────────────────────────────────────────────────
+//
+// Hubitat's FanControl capability has a `speed` ENUM and a setSpeed() command,
+// NOT on/off — which is why a fan needs its own kind rather than riding on
+// `switch`. The full enum is low / medium-low / medium / medium-high / high /
+// on / off / auto, but most fans support only some of it, so the picker is
+// built from the device's own `supportedFanSpeeds` and falls back to this list
+// only when a driver doesn't publish one. A three-speed fan therefore shows
+// Off / Low / Medium / High and nothing it cannot do.
+const FAN_SPEED_OPTIONS = [
+  { value: 'off',         label: 'Off' },
+  { value: 'low',         label: 'Low' },
+  { value: 'medium-low',  label: 'Med-Low' },
+  { value: 'medium',      label: 'Medium' },
+  { value: 'medium-high', label: 'Med-High' },
+  { value: 'high',        label: 'High' },
+  { value: 'on',          label: 'On' },
+  { value: 'auto',        label: 'Auto' },
+];
+
+/** Map a speed onto the numbered fan icons already in the icon set. */
+function fanSpeedIcon(speed) {
+  switch (String(speed || '').toLowerCase()) {
+    case 'off':         return 'fan-off';
+    case 'low':         return 'fan-speed-1';
+    case 'medium-low':
+    case 'medium':      return 'fan-speed-2';
+    case 'medium-high':
+    case 'high':        return 'fan-speed-3';
+    default:            return 'fan';   // on / auto / unknown
+  }
+}
+
+function fanSpeedLabel(speed) {
+  const opt = FAN_SPEED_OPTIONS.find(o => o.value === String(speed || '').toLowerCase());
+  return opt ? opt.label : (speed ? String(speed) : '—');
+}
+
+/** The speeds to offer: what the device reports, else the full enum. */
+function fanSpeedChoices(d) {
+  const supported = parseSupportedList(d, 'supportedFanSpeeds');
+  if (supported && supported.length) {
+    return FAN_SPEED_OPTIONS.filter(o => supported.includes(o.value));
+  }
+  return FAN_SPEED_OPTIONS;
+}
+
+/**
+ * The light half of a fan+light fixture, or null.
+ *
+ * Deliberately conservative about same-device detection: it requires a DIMMER
+ * (`level`/SwitchLevel), not merely a `switch`. Plenty of fan-only drivers
+ * expose `switch` alongside `speed` for fan on/off, so treating any `switch` as
+ * a light would put a "Light" section on the modal that actually turns the fan
+ * off. Fans use `speed`, lights use `level`, so a device carrying both is a
+ * genuine combo.
+ *
+ * Fixtures that split the fan and light into separate child devices — common on
+ * Hubitat — are handled by pairing them explicitly with the tile's
+ * `lightDeviceId`, which always wins over same-device detection.
+ */
+function fanLightDevice(fanDevice, lightDeviceId) {
+  if (lightDeviceId) return findDevice(lightDeviceId) || null;
+  if (!fanDevice) return null;
+  const dimmable = hasCapability(fanDevice, 'SwitchLevel') || getAttr(fanDevice, 'level') !== undefined;
+  return dimmable ? fanDevice : null;
+}
+
+function showFanPicker(deviceId, label, lightDeviceId) {
+  const modal = document.getElementById('fan-modal');
+  if (!modal) { console.error('Fan modal not found'); return; }
+  document.getElementById('fan-title').textContent = label || 'Fan';
+  renderFanBody(deviceId, lightDeviceId);
+  modal.classList.add('open');
+}
+
+// Same in-place pattern as the thermostat modal: re-fetch, re-render, stay open,
+// so adjusting speed and light in one visit doesn't mean reopening between taps.
+async function fanSendCommand(deviceId, command, value, ctx) {
+  try {
+    await sendCommand(deviceId, command, value !== undefined ? String(value) : undefined);
+  } catch (e) {
+    alert('Command failed: ' + (e.message || e));
+  }
+  await refreshAll();
+  renderFanBody(ctx.fanId, ctx.lightId);
+}
+
+function renderFanBody(deviceId, lightDeviceId) {
+  const d = findDevice(deviceId);
+  const body = document.getElementById('fan-body');
+  if (!body) return;
+  if (!d) { body.innerHTML = '<div class="thermo-sub">Device not found</div>'; return; }
+
+  const ctx   = { fanId: deviceId, lightId: lightDeviceId };
+  const speed = String(getAttr(d, 'speed') || '').toLowerCase();
+  const light = fanLightDevice(d, lightDeviceId);
+
+  let html = `<div class="thermo-temp">${iconSvg(fanSpeedIcon(speed))}<span>${escapeHtml(fanSpeedLabel(speed))}</span></div>`;
+  html += `<div class="thermo-sub">${light ? 'Fan speed' : 'Speed'}</div>`;
+  html += `<div class="fan-speeds">${fanSpeedChoices(d)
+    .map(o => `<button class="btn sm${o.value === speed ? '' : ' secondary'}" data-speed="${o.value}">${o.label}</button>`)
+    .join('')}</div>`;
+
+  if (light) {
+    const on    = getAttr(light, 'switch') === 'on';
+    const level = getAttr(light, 'level');
+    const dimmable = hasCapability(light, 'SwitchLevel') || level !== undefined;
+    html += `<div class="fan-divider"></div>`;
+    html += `<div class="thermo-sub">Light${light.id !== d.id ? ` · ${escapeHtml(light.label || light.name || '')}` : ''}</div>`;
+    html += `<div class="fan-speeds">
+      <button class="btn sm${on ? '' : ' secondary'}" data-light="on">On</button>
+      <button class="btn sm${on ? ' secondary' : ''}" data-light="off">Off</button>
+    </div>`;
+    if (dimmable) {
+      html += `<div class="thermo-setpoint-row">
+        <span class="thermo-setpoint-label">Brightness</span>
+        <button class="thermo-step" data-dim="-1">−</button>
+        <span class="thermo-setpoint-value">${level != null ? level + '%' : '—'}</span>
+        <button class="thermo-step" data-dim="1">+</button>
+      </div>`;
+    }
+  }
+
+  body.innerHTML = html;
+
+  body.querySelectorAll('[data-speed]').forEach(btn => {
+    btn.addEventListener('click', () => fanSendCommand(deviceId, 'setSpeed', btn.dataset.speed, ctx));
+  });
+  body.querySelectorAll('[data-light]').forEach(btn => {
+    btn.addEventListener('click', () => fanSendCommand(light.id, btn.dataset.light, undefined, ctx));
+  });
+  body.querySelectorAll('[data-dim]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cur  = parseFloat(getAttr(light, 'level'));
+      const base = isNaN(cur) ? (getAttr(light, 'switch') === 'on' ? 100 : 0) : cur;
+      const next = Math.max(0, Math.min(100, base + parseInt(btn.dataset.dim, 10) * 10));
+      fanSendCommand(light.id, 'setLevel', next, ctx);
+    });
+  });
+}
+
+document.getElementById('fan-cancel').addEventListener('click', () => {
+  document.getElementById('fan-modal').classList.remove('open');
 });
 
 async function showBulbLevelPicker(deviceId, label) {
@@ -3445,6 +3625,12 @@ function renderDynamicDashboard(key, force) {
 function dynKindForDevice(d) {
   const override = dynamicOverrides[String(d.id)];
   if (override) return override;
+  // FanControl is checked BEFORE bulb/switch on purpose. A ceiling fan with a
+  // light reports Switch and SwitchLevel too, so the bulb rule below would
+  // otherwise claim it and the fan's speeds would be unreachable — the light
+  // is surfaced inside the fan modal instead. Existing fans move from
+  // Switches/Lights into Fans on upgrade; dynamicOverrides moves one back.
+  if (hasCapability(d,'FanControl') || getAttr(d,'speed') !== undefined) return 'fan';
   if ((hasCapability(d,'SwitchLevel') || getAttr(d,'level') !== undefined) &&
       (hasCapability(d,'Switch') || getAttr(d,'switch') !== undefined)) return 'bulb';
   if (hasCapability(d,'Switch') || getAttr(d,'switch') !== undefined) return 'switch';
@@ -3529,6 +3715,10 @@ function dynValueForDevice(d, kind, tile = {}) {
     case 'momentary':
       // Stateless — no attribute to reflect.
       return `${iconSvg(tile.icon || 'push-button')}<span>${escapeHtml(tile.command || 'Press')}</span>`;
+    case 'fan': {
+      const speed = String(getAttr(d, 'speed') || '').toLowerCase();
+      return `${iconSvg(tile.icon || fanSpeedIcon(speed))}<span>${escapeHtml(fanSpeedLabel(speed))}</span>`;
+    }
     default: {
       const batt = getAttr(d,'battery');
       return batt != null ? `${batt}%` : '';
@@ -3550,6 +3740,10 @@ function dynIsActive(d, kind) {
     case 'thermostat': {
       const opState = (getAttr(d,'thermostatOperatingState') || '').toLowerCase();
       return opState === 'heating' || opState === 'cooling';
+    }
+    case 'fan': {
+      const speed = String(getAttr(d,'speed') || '').toLowerCase();
+      return !!speed && speed !== 'off';
     }
     default: return false;
   }
@@ -3598,6 +3792,11 @@ async function onDynTileClick(deviceId, groupKey) {
       return;
     } else if (kind === 'thermostat') {
       showThermostatPicker(deviceId, d.label || d.name);
+      return;
+    } else if (kind === 'fan') {
+      // No per-tile config on dynamic dashboards, so no paired lightDeviceId —
+      // a one-device fan+light still gets its light section automatically.
+      showFanPicker(deviceId, d.label || d.name);
       return;
     } else if (kind === 'momentary') {
       const tileEl = document.querySelector(`.tile[data-dyn-id="${deviceId}"]`);
@@ -3869,6 +4068,9 @@ async function onCustomTileClick(e, dashName, slotId) {
     } else if (kind === 'thermostat') {
       showThermostatPicker(tile.deviceId, tile.label || (d && (d.label || d.name)) || tile.deviceId);
       return;
+    } else if (kind === 'fan') {
+      showFanPicker(tile.deviceId, tile.label || (d && (d.label || d.name)) || tile.deviceId, tile.lightDeviceId);
+      return;
     } else if (kind === 'momentary') {
       if (tile.requireConfirm) {
         const ok = await showConfirm(`Send "${tile.command || 'push'}" to ${tile.label || 'button'}?`);
@@ -3997,6 +4199,7 @@ function openCustomTileEditor(dashName, slotId) {
   if (tile.kind === 'text') populateAttrDropdown(tile.attribute || '');
   if (tile.kind === 'momentary') populateCommandDropdown(tile.command || '');
   if (tile.kind === 'valve') populateValveCommandDropdowns(tile.openCommand || '', tile.closeCommand || '');
+  if (tile.kind === 'fan') populateFanLightDropdown(tile.lightDeviceId);
   tileEditor.classList.add('open');
 }
 
@@ -4234,7 +4437,29 @@ function openTileEditor(slotId) {
   if (s.kind === 'text') populateAttrDropdown(s.attribute || '');
   if (s.kind === 'momentary') populateCommandDropdown(s.command || '');
   if (s.kind === 'valve') populateValveCommandDropdowns(s.openCommand || '', s.closeCommand || '');
+  if (s.kind === 'fan') populateFanLightDropdown(s.lightDeviceId);
   tileEditor.classList.add('open');
+}
+
+/**
+ * Devices offerable as a fan's paired light. Many Hubitat ceiling fans split
+ * the fan and the light into separate child devices, so the light cannot be
+ * found from the fan device alone — it is chosen here. Switch-capable devices
+ * are listed first; a fixture whose light is on the SAME device needs nothing
+ * set (see fanLightDevice()).
+ */
+function populateFanLightDropdown(currentId) {
+  const sel = document.getElementById('te-fan-light');
+  if (!sel) return;
+  const isLight = d => hasCapability(d,'Switch') || getAttr(d,'switch') !== undefined;
+  const allSorted = [...devices].sort((a,b) => (a.label||a.name||'').localeCompare(b.label||b.name||''));
+  const lights = allSorted.filter(isLight);
+  const rest   = allSorted.filter(d => !lights.includes(d));
+  const opt = d => `<option value="${escapeHtml(String(d.id))}">${escapeHtml(d.label || d.name || d.id)}</option>`;
+  sel.innerHTML = '<option value="">— same device, or none —</option>' +
+    lights.map(opt).join('') +
+    (rest.length ? `<optgroup label="Other devices">${rest.map(opt).join('')}</optgroup>` : '');
+  sel.value = currentId != null ? String(currentId) : '';
 }
 
 function populateDeviceDropdown(kind, currentId) {
@@ -4249,6 +4474,7 @@ function populateDeviceDropdown(kind, currentId) {
     presence: d => hasCapability(d,'PresenceSensor')  || getAttr(d,'presence')  !== undefined,
     thermostat: d => hasCapability(d,'Thermostat')    || getAttr(d,'thermostatMode') !== undefined,
     momentary: d => hasCapability(d,'Momentary'),
+    fan:      d => hasCapability(d,'FanControl')      || getAttr(d,'speed')     !== undefined,
     image:    isImageDevice,
   };
   const allSorted = [...devices].sort((a,b) => (a.label||a.name||'').localeCompare(b.label||b.name||''));
@@ -4364,7 +4590,7 @@ function populateValveCommandDropdowns(openValue = '', closeValue = '') {
 }
 
 // Kinds whose tiles render an icon (and so support a per-tile icon override)
-const ICON_ELIGIBLE_KINDS = ['switch','bulb','presence','lock','garage','water','valve','shade','thermostat','momentary'];
+const ICON_ELIGIBLE_KINDS = ['switch','bulb','presence','lock','garage','water','valve','shade','thermostat','fan','momentary'];
 
 // Binary-state kinds get separate "on"/"off" icon overrides instead of one fallback icon.
 // Labels describe what each state actually means for that kind.
@@ -4423,6 +4649,7 @@ function syncTileEditorVisibility() {
   document.getElementById('te-url-row').style.display      = kind === 'dashboard-link' ? '' : 'none';
   document.getElementById('te-attr-row').style.display     = kind === 'text'           ? '' : 'none';
   document.getElementById('te-command-row').style.display  = kind === 'momentary'      ? '' : 'none';
+  document.getElementById('te-fan-light-row').style.display = kind === 'fan'             ? '' : 'none';
   // Confirmation available for switch, lock, and garage
   document.getElementById('te-confirm-row').style.display  = ['switch','lock','garage','momentary'].includes(kind) ? '' : 'none';
   // Valve timer available for valve kind
@@ -4585,6 +4812,8 @@ document.getElementById('te-save').addEventListener('click', () => {
         const vClose = document.getElementById('te-valve-close-cmd').value.trim();
         tile.openCommand  = vOpen  || undefined;
         tile.closeCommand = vClose || undefined;
+        const fanLight = document.getElementById('te-fan-light').value;
+        if (tile.kind === 'fan' && fanLight) tile.lightDeviceId = fanLight; else delete tile.lightDeviceId;
         const cs = parseFloat(document.getElementById('te-col-span').value) || 1;
         const rs = parseInt(document.getElementById('te-row-span').value, 10) || 1;
         // `> 1` rather than `!== 1` on purpose: custom grids have no half-column
@@ -4632,6 +4861,8 @@ document.getElementById('te-save').addEventListener('click', () => {
   s.commandArg       = document.getElementById('te-command-arg').value.trim() || undefined;
   s.openCommand      = document.getElementById('te-valve-open-cmd').value.trim() || undefined;
   s.closeCommand     = document.getElementById('te-valve-close-cmd').value.trim() || undefined;
+  const fanLightSel  = document.getElementById('te-fan-light').value;
+  if (s.kind === 'fan' && fanLightSel) s.lightDeviceId = fanLightSel; else delete s.lightDeviceId;
   s.colSpan          = parseFloat(document.getElementById('te-col-span').value) || 1;
   s.rowSpan          = parseInt(document.getElementById('te-row-span').value, 10) || 1;
   if (s.colSpan === 1) delete s.colSpan;
